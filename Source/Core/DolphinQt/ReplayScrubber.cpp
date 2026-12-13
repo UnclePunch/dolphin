@@ -39,7 +39,7 @@ void ReplayScrubber::CreateWidgets()
 
 void ReplayScrubber::showNormal()
 {
-  m_slider->setRange(0, ReplayHost_GetTotalFrames());
+  m_slider->setRange(0, ReplayHost_GetTotalFrames() - GAME_START_FRAME);
   QWidget::showNormal();
 }
 
@@ -66,7 +66,11 @@ bool ReplayScrubber::eventFilter(QObject* object, QEvent* event)
 
 void ReplayScrubber::OnSliderReleased()
 {
-  const u32 frame = static_cast<u32>(m_slider->value());
+  u32 frame = static_cast<u32>(m_slider->value());
+  if (frame > 0)
+    frame += GAME_START_FRAME;
+
+
   emit SeekFrame(frame);
   emit SetCurrentFrame(frame);
 
@@ -82,11 +86,17 @@ void ReplayScrubber::Update()
     hide();
 
   u32 cur_frame_idx = ReplayHost_GetCurrentFrame();
+
+  if (cur_frame_idx < GAME_START_FRAME)
+    cur_frame_idx = 0;
+  else
+    cur_frame_idx -= GAME_START_FRAME;
+
   const u32 cur_total_seconds = cur_frame_idx / 60;
   const u32 cur_minutes = cur_total_seconds / 60;
   const u32 cur_seconds = cur_total_seconds % 60;
 
-  u32 end_frame_idx = ReplayHost_GetTotalFrames();
+  u32 end_frame_idx = ReplayHost_GetTotalFrames() - GAME_START_FRAME;
   const u32 end_total_seconds = end_frame_idx / 60;
   const u32 end_minutes = end_total_seconds / 60;
   const u32 end_seconds = end_total_seconds % 60;

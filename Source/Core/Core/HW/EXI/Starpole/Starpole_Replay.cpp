@@ -217,10 +217,11 @@ void CEXIStarpole::Match_Send(u8* write_ptr)
   is_playback_starting = false;  // lower flag used to detect back to back replay playback
   replay_state = StarpoleReplayState::PLAYBACK;
 
-  ReplayHost_ConsumeSeek();     // remove any queued seeks
+  // UI initialization
+  ReplayHost_ConsumeSeek();                         // remove any queued seeks
   ReplayHost_SetCurrentFrame(m_game_frame_idx);
-  ReplayHost_SetTotalFrames(7 * 60 * 60);
-  ReplayHost_SetShow();  // signal to show playback UI
+  ReplayHost_SetTotalFrames(Playback_GetTotalFrameNum());
+  ReplayHost_SetShow();                             // signal to show playback UI
 }
 
 int CEXIStarpole::DolphinData_Prepare()
@@ -264,7 +265,7 @@ int CEXIStarpole::Frame_Prepare(int index)
   if (offset + frame_size > file_size)
   {
     CloseReader();
-    replay_state = StarpoleReplayState::NONE;
+    // replay_state = StarpoleReplayState::NONE;
     return 0;
   }
 
@@ -298,11 +299,12 @@ bool CEXIStarpole::Frame_Read(StarpoleDataFrame* frame, u32 file_frame_index)
 
 bool CEXIStarpole::Frame_Get(StarpoleDataFrame* frame, u32 index)
 {
+  StarpoleDataFrame frame_temp;
+
   if (!Config::Get(Config::MAIN_STARPOLE_REPLAY_ROLLBACK))
   {
     u32 rollback_file_offset = 0;
     int target_file_frame_idx = -1;
-    StarpoleDataFrame frame_temp;
 
     u32 forward_frame = index;
     while (forward_frame <= index + MAX_ROLLBACK_NUM)
@@ -344,27 +346,36 @@ bool CEXIStarpole::Frame_Get(StarpoleDataFrame* frame, u32 index)
     if (target_file_frame_idx == -1)
       return false;
 
-    // read in final frame data
-    if (!Frame_Read(frame, target_file_frame_idx))
+    // check if frame exists
+    if (!Frame_Read(&frame_temp, target_file_frame_idx))
       return false;
 
-    if (frame->frame_idx.ToHost() != index)
+    if (frame_temp.frame_idx.ToHost() != index)
     {
       ERROR_LOG_FMT(EXPANSIONINTERFACE, "Replay: Expected frame {} but found frame {}", index,
-                    frame->frame_idx.ToHost());
+                    frame_temp.frame_idx.ToHost());
     }
+
+    // read in final frame data
+    if (frame)
+      memcpy(frame, &frame_temp, sizeof(StarpoleDataFrame));
 
     m_file_frame_idx = target_file_frame_idx + 1;
     return true;
   }
   else
   {
-    if (!Frame_Read(frame, m_file_frame_idx))
+    // check if frame exists in file
+    if (!Frame_Read(&frame_temp, m_file_frame_idx))
       return false;
 
     INFO_LOG_FMT(EXPANSIONINTERFACE,
                  "Replay: game requested frame {}, sending frame {}. file_frame: {}", index,
-                 frame->frame_idx.ToHost(), m_file_frame_idx);
+                 frame_temp.frame_idx.ToHost(), m_file_frame_idx);
+
+    if (frame)
+      memcpy(frame, &frame_temp, sizeof(StarpoleDataFrame));
+
     m_file_frame_idx++;  // update the file frame we are on
 
     return true;
@@ -477,6 +488,19 @@ u32 CEXIStarpole::Playback_GetRollbackNum()
   }
   else
     return 0;
+}
+
+int CEXIStarpole::Playback_GetTotalFrameNum()
+{
+  int file_frame_index = m_file_frame_idx;
+
+  int frame_num = 0;
+  while (Frame_Get(0, frame_num))
+    frame_num++;
+
+  m_file_frame_idx = file_frame_index;
+
+  return frame_num;
 }
 
 std::string CEXIStarpole::GenerateReplayFilename()

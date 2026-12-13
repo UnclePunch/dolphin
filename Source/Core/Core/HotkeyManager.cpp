@@ -202,8 +202,8 @@ constexpr std::array<const char*, NUM_HOTKEYS> s_hotkey_labels{{
     _trans("Show Skylanders Portal"),
     _trans("Show Infinity Base"),
     
-    _trans("Seek 5 Seconds Back"),
-    _trans("Seek 5 Seconds Forward")
+    _trans("Seek Backward"),
+    _trans("Seek Forward")
 }};
 // clang-format on
 static_assert(NUM_HOTKEYS == s_hotkey_labels.size(), "Wrong count of hotkey_labels");

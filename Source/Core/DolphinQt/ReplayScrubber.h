@@ -9,6 +9,9 @@
 
 #include "Core/HW/EXI/EXI_DeviceStarpole.h"
 
+#define GAME_START_FRAME 214
+#define GAME_END_FRAMES 5 * 60
+
 class QLineEdit;
 class QPushButton;
 

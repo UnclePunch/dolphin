@@ -554,6 +554,7 @@ private:
   bool Frame_Get(StarpoleDataFrame* frame, u32 index);
   bool Playback_CheckSimForward();
   u32 Playback_GetRollbackNum();
+  int Playback_GetTotalFrameNum();
 
   // State
   void SaveState_Init(Starpole::DolDataSection* read_ptr, u32 section_num);
