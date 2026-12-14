@@ -621,6 +621,7 @@ void CEXIStarpole::CloseWriter()
 void CEXIStarpole::OpenFile(const std::string& path)
 {
   reader = std::make_unique<StreamReader>(path);
+  reader->ReadAll();
 }
 void CEXIStarpole::ReadFile(uint8_t* buffer, u32 size)
 {
@@ -688,36 +689,60 @@ StreamReader::StreamReader(const std::string& filename) : file(filename, std::io
 }
 
 // Read the entire file into a vector
-std::vector<uint8_t> StreamReader::ReadAll()
+void StreamReader::ReadAll()
 {
+  file_buffer.clear();
+
   file.seekg(0, std::ios::end);
   std::streamsize size = file.tellg();
   file.seekg(0, std::ios::beg);
 
-  if (size < 0)
-    ERROR_LOG_FMT(EXPANSIONINTERFACE, "Failed to determine file size");
-
-  std::vector<uint8_t> buffer(size);
-  if (!file.read(reinterpret_cast<char*>(buffer.data()), size))
+  file_buffer.resize(static_cast<size_t>(size));
+  if (!file.read(reinterpret_cast<char*>(file_buffer.data()), size))
+  {
     ERROR_LOG_FMT(EXPANSIONINTERFACE, "Failed to read file");
-
-  return buffer;
+    file_buffer.clear();
+  }
 }
 
 void StreamReader::ReadChunk(uint8_t* buffer, size_t size)
 {
-  if (!file.read(reinterpret_cast<char*>(buffer), size))
-    ERROR_LOG_FMT(EXPANSIONINTERFACE, "Failed to read chunk");
+  // if the file is not fully loaded into memory, go through the OS
+  if (file_buffer.empty())
+  {
+    if (!file.read(reinterpret_cast<char*>(buffer), size))
+      ERROR_LOG_FMT(EXPANSIONINTERFACE, "Failed to read chunk");
+
+    return;
+  }
+
+  // read from contents in memory
+  memcpy(buffer, file_buffer.data(), size);
 }
 
 void StreamReader::ReadChunkOffset(uint8_t* buffer, std::streampos offset, size_t size)
 {
-  file.seekg(offset);
-  if (!file)
-    ERROR_LOG_FMT(EXPANSIONINTERFACE, "Failed to seek to offset");
+  // if the file is not fully loaded into memory, go through the OS
+  if (file_buffer.empty())
+  {
+    file.seekg(offset);
+    if (!file)
+      ERROR_LOG_FMT(EXPANSIONINTERFACE, "Failed to seek to offset");
 
-  if (!file.read(reinterpret_cast<char*>(buffer), size))
+    if (!file.read(reinterpret_cast<char*>(buffer), size))
+      ERROR_LOG_FMT(EXPANSIONINTERFACE, "Failed to read bytes");
+
+    return;
+  }
+
+  const uint8_t* file_bytes = file_buffer.data();
+  size_t file_size = file_buffer.size();
+
+  if ((static_cast<size_t>(offset) + size) > file_size)
     ERROR_LOG_FMT(EXPANSIONINTERFACE, "Failed to read bytes");
+
+  memcpy(buffer, &file_bytes[offset], size);
+
 }
 
 std::streamsize StreamReader::GetFileSize()

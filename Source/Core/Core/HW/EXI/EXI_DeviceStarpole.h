@@ -348,7 +348,7 @@ class StreamReader
 {
 public:
   StreamReader(const std::string& filename);
-  std::vector<uint8_t> ReadAll();
+  void ReadAll();
   void ReadChunk(uint8_t* buffer, size_t size);
   void ReadChunkOffset(uint8_t* buffer, std::streampos offset, size_t size);
   std::streamsize GetFileSize();
@@ -357,6 +357,7 @@ public:
 
 private:
   std::ifstream file;
+  std::vector<uint8_t> file_buffer;
 };
 
 namespace ExpansionInterface
