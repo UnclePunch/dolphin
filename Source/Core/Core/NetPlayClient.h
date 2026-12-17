@@ -148,6 +148,9 @@ public:
   bool GetPlayerGameInput(int pad_nb, GameInput* input);
   void AddGameInputToPacket(int in_game_pad, const GameInput& np, sf::Packet& packet);
 
+  bool SendGameSave(u8 *mod_save, size_t size);
+  const std::vector<u8>* GetGameSave();
+
   u64 GetInitialRTCValue() const;
   u32 GetInitialRNG() const;
 
@@ -256,6 +259,9 @@ protected:
 
   bool m_is_recording = false;
 
+  bool m_is_game_save_synced = false;
+  std::vector<u8> m_game_save;
+
 private:
   enum class ConnectionState
   {
@@ -339,6 +345,7 @@ private:
   void OnGameInput(sf::Packet& packet);
   void OnGameAck(sf::Packet& packet);
   void OnGameRNG(sf::Packet& packet);
+  void OnGameSave(sf::Packet& packet);
 
   bool m_is_connected = false;
   ConnectionState m_connection_state = ConnectionState::Failure;

@@ -356,6 +356,22 @@ u32 CEXIStarpole::ImmRead(u32 size)
 
     break;
 
+  case StarpoleCmd::NETGAMESAVESEND:
+    response = 1;                     // ready to receive
+    break;
+
+  case StarpoleCmd::NETGAMESAVERECV:
+  {
+    if (!m_is_netplay)
+      response = 0;
+    else
+    {
+      auto game_save = NetPlay_GetGameSave();
+      response = game_save ? (int)game_save->size() : -1;  // size of data
+    }
+  }
+  break;
+
   case StarpoleCmd::NETGETCONFIRM:
     response = m_confirm_frame - m_instance_read_start;
     break;
@@ -417,6 +433,9 @@ void CEXIStarpole::DMAWrite(u32 address, u32 size)
   case StarpoleCmd::NETSTART:
     SaveState_Init((Starpole::DolDataSection *)read_ptr, cur_args);
     break;
+  case StarpoleCmd::NETGAMESAVESEND:
+    Netsync_ReceiveGameSave(read_ptr, size);
+    break;
   case StarpoleCmd::NETPADSEND:
     Netsync_ReceiveInputs(read_ptr, size);
     break;
@@ -463,6 +482,9 @@ void CEXIStarpole::DMARead(u32 address, u32 size)
     break;
   case StarpoleCmd::DOLPHIN:
     DolphinData_Send(write_ptr);
+    break;
+  case StarpoleCmd::NETGAMESAVERECV:
+    Netsync_SendGameSave(write_ptr);
     break;
   case StarpoleCmd::NETPADRECV:
     Netsync_SendInputs(write_ptr);

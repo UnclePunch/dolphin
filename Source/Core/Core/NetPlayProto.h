@@ -157,6 +157,7 @@ enum class MessageID : u8
   GameInput = 0x65,
   GameAck = 0x66,
   GameRNG = 0x67,
+  GameSave = 0x68,
 
   WiimoteData = 0x70,
   WiimoteMapping = 0x71,
@@ -225,6 +226,14 @@ enum class SyncCodeID : u8
   ARData = 4,
   Success = 5,
   Failure = 6,
+};
+
+enum class GameSaveID : u8
+{
+  Data = 0,       // host to client
+  Success = 1,    // client to host
+  Failure = 2,    // client to host
+  Resume = 3,     // host to client
 };
 
 constexpr u32 MAX_NAME_LENGTH = 30;

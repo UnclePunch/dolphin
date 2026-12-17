@@ -1310,7 +1310,7 @@ unsigned int NetPlayServer::OnData(sf::Packet& packet, Client& player)
 
   case MessageID::GameAck:
   {
-    // if this is pad data from the last game still being received, ignore it
+    // if this is from the last game, ignore it
     if (player.current_game != m_current_game)
       break;
 
@@ -1357,6 +1357,82 @@ unsigned int NetPlayServer::OnData(sf::Packet& packet, Client& player)
     spac << seed;
 
     SendToClients(spac);
+  }
+  break;
+
+  case MessageID::GameSave:
+  {
+    GameSaveID sub_id;
+    packet >> sub_id;
+
+    INFO_LOG_FMT(NETPLAY, "Got client GameSave message: {:x} from client {}", u8(sub_id),
+                 player.pid);
+
+    switch (sub_id)
+    {
+    case GameSaveID::Data:
+    {
+      // don't forward data packet if it didn't come from the host
+      if (!player.IsHost())
+        break;
+
+      m_save_data_synced_players = 0;
+
+      // read in size
+      int size = 0;
+      packet >> size;
+
+      // read in data
+      std::vector<u8> game_save(size);
+      for (u8& byte : game_save)
+        packet >> byte;
+
+      // create outgoing packet
+      sf::Packet spac;
+      spac << MessageID::GameSave;
+      spac << GameSaveID::Data;
+      spac << size;
+      spac.append(game_save.data(), size);
+
+      SendAsyncToClients(std::move(packet));
+
+    }
+    break;
+    case GameSaveID::Success:
+    {
+      m_save_data_synced_players++;
+      if (m_save_data_synced_players >= m_players.size())
+      {
+        INFO_LOG_FMT(NETPLAY, "SyncGameSave: All players synchronized. ({} >= {})",
+                     m_save_data_synced_players, m_players.size() - 1);
+        m_dialog->AppendChat(Common::GetStringT("All players' game saves synchronized."));
+
+        // saves are synced, send packet to all clients (self included) to start the game
+        sf::Packet spac;
+        spac << MessageID::GameSave;
+        spac << GameSaveID::Resume;
+        SendAsyncToClients(std::move(spac), 0); // skip sending to me?
+      }
+      else
+      {
+        INFO_LOG_FMT(NETPLAY, "SyncGameSave: Not all players synchronized. ({} < {})",
+                     m_save_data_synced_players, m_players.size() - 1);
+      }
+    }
+    break;
+
+    case GameSaveID::Failure:
+    {
+      INFO_LOG_FMT(NETPLAY, "SyncGameSave: idk what to do here");
+    }
+    break;
+
+    default:
+      PanicAlertFmtT(
+          "Unknown GameSave message with id:{0} received from player:{1} Kicking player!",
+          static_cast<u8>(sub_id), player.pid);
+      return 1;
+    }
   }
   break;
 
@@ -1912,6 +1988,10 @@ std::optional<SaveSyncInfo> NetPlayServer::CollectSaveSyncInfo()
 // called from ---GUI--- thread
 bool NetPlayServer::SyncSaveData(const SaveSyncInfo& sync_info)
 {
+  // if starpole is in slot b
+  if (m_settings.exi_device[ExpansionInterface::Slot::B] == ExpansionInterface::EXIDeviceType::Starpole)
+    return true;
+
   INFO_LOG_FMT(NETPLAY, "Sending {} savegame chunks to clients.", sync_info.save_count);
 
   // We're about to sync saves, so set m_saves_synced to false (waits to start game)

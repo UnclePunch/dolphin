@@ -106,6 +106,19 @@ void CEXIStarpole::Netsync_ReceiveGameState(u8* read_ptr, u32 size)
   INFO_LOG_FMT(EXPANSIONINTERFACE, "");
 }
 
+void CEXIStarpole::Netsync_ReceiveGameSave(u8* read_ptr, u32 size)
+{
+  // check if we're the host and if so, distribute the data
+  if (m_is_host)
+  {
+    ModSave_Receive(read_ptr, size);
+    INFO_LOG_FMT(EXPANSIONINTERFACE, "Starpole received net mod save");
+
+    NetPlay_SendGameSave();
+  }
+
+}
+
 void CEXIStarpole::Netsync_ReceiveInputs(u8* read_ptr, u32 size)
 {
   StarpoleDataInputs* inputs = (StarpoleDataInputs*)read_ptr;
@@ -134,6 +147,15 @@ void CEXIStarpole::Netsync_ReceiveInputs(u8* read_ptr, u32 size)
 
   // send to netplay clients
   NetPlay_SendGameInput(inputs->status);
+}
+void CEXIStarpole::Netsync_SendGameSave(u8 *write_ptr)
+{
+  auto game_save = NetPlay_GetGameSave();
+
+  INFO_LOG_FMT(EXPANSIONINTERFACE, "Sending Net Mod Save To Game");
+  memcpy(write_ptr, game_save->data(), game_save->size());
+
+  return;
 }
 void CEXIStarpole::Netsync_SendInputs(u8* write_ptr)
 {

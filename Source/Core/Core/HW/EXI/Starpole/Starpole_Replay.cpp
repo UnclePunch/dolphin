@@ -47,10 +47,10 @@ void CEXIStarpole::Replay_Create(u32 modsave_size)
 }
 void CEXIStarpole::ModSave_Receive(u8* read_ptr, u32 size)
 {
-  // this gets sent to us first, save it for writing to file later
   m_mod_save_alloc = std::make_unique<u8[]>(size);
-  memcpy((void*)m_mod_save_alloc.get(), read_ptr, size);
   m_mod_save_size = size;
+
+  memcpy((void*)m_mod_save_alloc.get(), read_ptr, m_mod_save_size);
 }
 void CEXIStarpole::Match_Receive(u8* read_ptr, u32 size)
 {

@@ -125,6 +125,8 @@ enum class StarpoleCmd
 
   // netsync
   NETSTART,
+  NETGAMESAVESEND,
+  NETGAMESAVERECV,
   NETSAVE,
   NETPADSEND,
   NETPADRECV,
@@ -468,8 +470,10 @@ private:
   static constexpr size_t MAX_DELAY = 99;
   static constexpr size_t PAD_BUFFER_SIZE = MAX_ROLLBACK_NUM + 1 + MAX_DELAY;  // rollback frames + 1 forward sim frame + 2 delay frames
 
+  bool m_is_netplay = false;
   bool m_is_spectator = false;
   int m_local_pid;
+  int m_is_host;
   int m_input_delay;
   std::array<Common::SPSCQueue<NetPlay::GameInput>, 4> m_game_queue;
 
@@ -513,8 +517,10 @@ private:
   int DolphinData_Prepare();
   void DolphinData_Create(StarpoleDataNetplay* netplay);
   void DolphinData_Send(u8* write_ptr);
+  void Netsync_ReceiveGameSave(u8* read_ptr, u32 size);
   void Netsync_ReceiveInputs(u8* read_ptr, u32 size);
   void Netsync_ReceiveGameState(u8* read_ptr, u32 size);
+  void Netsync_SendGameSave(u8* write_ptr);
   void Netsync_SendInputs(u8* write_ptr);
   void Netsync_UpdateTimeSync();
   void Netsync_Init(bool is_rollback_active, u32 input_delay);
@@ -524,6 +530,8 @@ private:
   u32 Netsync_GetRollbackNum();
   void Netsync_PredictInputs(int ply);
   bool NetPlay_SendGameInput(GCPadStatus* status);
+  void NetPlay_SendGameSave();
+  const std::vector<u8>* NetPlay_GetGameSave();
   void NetPlay_InitData();
   void NetPlay_DrainPadQueue();
   u32 NetPlay_GetGameRNG();
@@ -573,7 +581,7 @@ private:
   bool                    m_replay_seq_end = true;
   StarpoleReplayHeader    m_replay_header;
   std::unique_ptr<u8[]>   m_mod_save_alloc;
-  u32                     m_mod_save_size;
+  u32                     m_mod_save_size = 0;
   StarpoleDataMatch       m_match_data;   
   StarpoleDataNetplay     m_dolphin_data;
   u32                     m_file_frame_idx;       // the frame in the file we are reading (can diverge from the game frame if rollbacks are included in the replay)

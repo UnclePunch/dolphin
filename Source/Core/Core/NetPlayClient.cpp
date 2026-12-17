@@ -492,6 +492,10 @@ void NetPlayClient::OnData(sf::Packet& packet)
     OnGameRNG(packet);
     break;
 
+  case MessageID::GameSave:
+    OnGameSave(packet);
+    break;
+
   default:
     PanicAlertFmtT("Unknown message received with id : {0}", static_cast<u8>(mid));
     break;
@@ -1663,6 +1667,54 @@ void NetPlayClient::OnGameRNG(sf::Packet& packet)
   }
 }
 
+void NetPlayClient::OnGameSave(sf::Packet& packet)
+{
+  GameSaveID sub_id;
+  packet >> sub_id;
+
+  //if (m_local_player->IsHost())
+  //  return;
+
+  INFO_LOG_FMT(NETPLAY, "Processing OnGameSave sub id: {}", static_cast<u8>(sub_id));
+
+
+  switch (sub_id)
+  {
+  case GameSaveID::Data:
+  {
+    sf::Packet spac;
+
+    int size = 0;
+    packet >> size;
+
+    // read in data
+    m_game_save.resize(size);
+    for (u8& byte : m_game_save)
+      packet >> byte;
+
+    spac << MessageID::GameSave;
+    spac << GameSaveID::Success;
+
+    SendAsync(std::move(spac));
+
+    INFO_LOG_FMT(EXPANSIONINTERFACE, "NET THREAD: got game data, sent ack");
+  }
+  break;
+
+  case GameSaveID::Resume:
+  {
+    m_is_game_save_synced = true;
+    m_dialog->AppendChat(Common::GetStringT("Game save received!"));
+  }
+  break;
+
+  default:
+    PanicAlertFmtT("Unknown SYNC_SAVE_DATA message received with id: {0}", static_cast<u8>(sub_id));
+    break;
+  }
+}
+
+
 void NetPlayClient::Send(const sf::Packet& packet, const u8 channel_id)
 {
   Common::ENet::SendPacket(m_server, packet, channel_id);
@@ -2410,6 +2462,31 @@ void NetPlayClient::AddGameInputToPacket(int in_game_pad, const GameInput& input
                 in_game_pad,
                (s8)input.status.stickX, (s8)input.status.stickY,
                input.status.button, input.game_state.frame, input.game_state.hash);
+}
+
+bool NetPlayClient::SendGameSave(u8* mod_save, size_t size)
+{
+  m_is_game_save_synced = false;
+
+  if (!m_local_player->IsHost())
+    return false;
+
+  sf::Packet packet;
+  packet << MessageID::GameSave;
+  packet << GameSaveID::Data;
+  packet << (int)size;
+  packet.append(mod_save, size);
+  SendAsync(std::move(packet));
+
+  return true;
+}
+
+const std::vector<u8>* NetPlayClient::GetGameSave()
+{
+  if (!m_is_game_save_synced)
+    return nullptr;
+
+  return &m_game_save;
 }
 
 u64 NetPlayClient::GetInitialRTCValue() const
@@ -3274,13 +3351,17 @@ bool ExpansionInterface::CEXIStarpole::NetPlay_SendGameInput(GCPadStatus* status
 
 void ExpansionInterface::CEXIStarpole::NetPlay_InitData()
 {
+  m_is_netplay = false;
+
   std::lock_guard lk(NetPlay::crit_netplay_client);
 
   if (!NetPlay::netplay_client)
     return;
 
+  m_is_netplay = true;
   m_is_spectator = true;
   m_local_pid = NetPlay::netplay_client->GetLocalPlayerId();
+  m_is_host = m_local_pid == 1;
 
   NetPlay::PadMappingArray pad_map = NetPlay::netplay_client->GetPadMapping();
   for (int i = 0; i < 4; i++)
@@ -3513,4 +3594,21 @@ void ExpansionInterface::CEXIStarpole::NetPlay_ClearTimeOffsets()
     return;
 
   NetPlay::netplay_client->ClearTimeOffsets();
+}
+
+void ExpansionInterface::CEXIStarpole::NetPlay_SendGameSave()
+{
+  if (!NetPlay::netplay_client)
+    return;
+
+  NetPlay::netplay_client->SendGameSave(m_mod_save_alloc.get(), m_mod_save_size);
+  return;
+}
+
+const std::vector<u8>* ExpansionInterface::CEXIStarpole::NetPlay_GetGameSave()
+{
+  if (!NetPlay::netplay_client)
+    return nullptr;
+
+  return NetPlay::netplay_client->GetGameSave();
 }
