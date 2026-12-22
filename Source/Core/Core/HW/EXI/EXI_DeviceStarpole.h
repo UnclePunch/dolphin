@@ -320,6 +320,13 @@ typedef struct
 } StarpoleDataFrame;
 #pragma pack(pop)
 
+struct GameStateHash
+{
+  u32 hash = 0;               // game state hash value the game reported for this frame
+  u32 frame = UINT32_MAX;     // absolute frame this hash is for (-1 means empty)
+  bool is_final = false;      // indicates the hash corresponds to a finalized frame
+};
+
 struct NetPad
 {
   GCPadStatus status;
@@ -482,7 +489,9 @@ private:
 
   NetPad m_rollback_buffer[PAD_BUFFER_SIZE][4] = {0};           //
   NetPad m_delay_buffer[PAD_BUFFER_SIZE][4] = {0};              //
-  u32 m_gamestate_hash_buffer[PAD_BUFFER_SIZE] = {0};           // all local game state hashes
+  GameStateHash m_gamestate_hashes[PAD_BUFFER_SIZE];            // all local game state hashes
+  u32 m_gamestate_final_frame = -1;                             // newest frame with a final hash (-1 = none). describes the hash frame we send to clients
+  u32 m_player_hash_checked_frame[4] = {0};                     // last frame we compared against per player. done to avoid re-logging the same hash multiple times
 
   u32 m_player_gamestate_hash[4] = {0};           // last hash of the game state we've received from each player
   u32 m_player_gamestate_frame[4] = {0};          // index of the last game state frame we've received from each player
@@ -497,6 +506,7 @@ private:
   u32 m_inputs_sent;                              // incremented every time SendGameInput is called. used to prevent sending duplicate inputs for a frame index. also sent over as the input's framestamp (just for debugging)
   u16 m_instance_idx;                             // number of times we switched between delay and rollback. inputs are stamped with this to know whether or not we should discard old inputs after an instance changes
   u32 m_instance_read_start;
+  bool m_is_desynced;                             
 
   static constexpr u32 PLAYBACK_SAVESTATE_NUM = (7 * 60) / 5;     // take a savestate every 5 seconds
   std::unique_ptr<Starpole::Savestate> m_playback_savestates;
@@ -529,6 +539,8 @@ private:
   bool Netsync_CheckSimForward();
   u32 Netsync_GetRollbackNum();
   void Netsync_PredictInputs(int ply);
+  void Netsync_ResetGameStateHashes();
+  void Netsync_FinalizeGameStateHashes();
   bool NetPlay_SendGameInput(GCPadStatus* status);
   void NetPlay_SendGameSave();
   const std::vector<u8>* NetPlay_GetGameSave();
@@ -539,13 +551,14 @@ private:
   void NetPlay_ClearTimeOffsets();
 
   // Input
-  u32 NetPlay_HashPadStatus(GCPadStatus* status);
+  bool NetPlay_PadStatusEqual(const GCPadStatus& a, const GCPadStatus& b);
   u8 NetPlay_ClampStick(u8 val);
   u8 NetPlay_ClampTrigger(u8 val);
   u32 NetPlay_GetDelay();
 
   // Recording
   void Replay_Create(u32 modsave_size);
+  void Replay_InitPlayback();
   void ModSave_Receive(u8* read_ptr, u32 size);
   void Match_Receive(u8* read_ptr, u32 size);
   void Frame_Receive(u8* read_ptr, u32 size);

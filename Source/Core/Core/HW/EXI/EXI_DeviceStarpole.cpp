@@ -22,6 +22,9 @@
 #include "Core/NetPlayProto.h"        // needed to get netplay player index
 #include "Core/NetPlayClient.h"       // needed to send data over netplay
 #include "VideoCommon/VideoConfig.h"  // aspect ratio
+#include "VideoCommon/OnScreenDisplay.h"  // rollback failure warnings
+
+#include <fmt/format.h>
 
 namespace ExpansionInterface
 {
@@ -34,12 +37,13 @@ CEXIStarpole::CEXIStarpole(Core::System& system, const std::string& name)
   m_inputs_sent = 0;
   m_instance_idx = 0;
   m_instance_read_start = 0;
+  m_is_desynced = false;
 
   NetPlay_InitData();
 
   SaveState_End();
 
-  memset(m_gamestate_hash_buffer, 0, sizeof(m_gamestate_hash_buffer));
+  Netsync_ResetGameStateHashes();
   memset(m_delay_buffer, -1, sizeof(m_delay_buffer));
   memset(m_rollback_buffer, -1, sizeof(m_rollback_buffer));
   
@@ -221,7 +225,6 @@ u32 CEXIStarpole::ImmRead(u32 size)
   case StarpoleCmd::NETPADRECV:   // game is requesting inputs
   {
     int is_render = 1;
-    int is_rollback = 0;
 
     // check for remote inputs, copy them to our pad buffer and update
     NetPlay_DrainPadQueue();
@@ -229,12 +232,13 @@ u32 CEXIStarpole::ImmRead(u32 size)
     m_is_sim_forward = Netsync_CheckSimForward(); // this is advancing confirm frame
     m_rollback_num = Netsync_GetRollbackNum();    // this references confirm frame when validating inputs
 
+    // hashes of confirmed frames that are not being resimulated can now be shared
+    if (!m_is_spectator && replay_state != StarpoleReplayState::PLAYBACK)
+      Netsync_FinalizeGameStateHashes();
+
     // request a load state
     if (m_rollback_num > 0)
-    {
       m_req_rollback = m_rollback_num;
-      is_rollback = 1;
-    }
 
     // determine how many frames to simulate
     m_sim_frames = m_is_sim_forward ? (m_rollback_num + 1) : (m_rollback_num);
@@ -265,6 +269,11 @@ u32 CEXIStarpole::ImmRead(u32 size)
           {
             cur_frame = nearest_save_frame;
             m_playback_req_load = nearest_save_idx;
+
+            // cancel any rollback so it doesnt rollback after seeking
+            m_sim_frames = 1; 
+            m_rollback_num = 0;
+            m_req_rollback = 0;
           }
 
           // mute and unlock emu speed if we are fastforwarding
@@ -310,6 +319,8 @@ u32 CEXIStarpole::ImmRead(u32 size)
       }
     }
 
+    int is_rollback = m_req_rollback > 0;
+
     // tell game how many frames to simulate
     response = (is_rollback << 31) | (is_render << 30) | m_sim_frames;
 
@@ -336,20 +347,28 @@ u32 CEXIStarpole::ImmRead(u32 size)
           m_playback_req_load.reset();
         }
       }
-      else
+
+      // load state if needed
+      if (m_req_rollback)
       {
-        // load state if needed
-        if (m_req_rollback)
+        u32 load_idx = cur_args - m_req_rollback;
+        INFO_LOG_FMT(EXPANSIONINTERFACE, "Loading frame {} ({} - {})", load_idx, cur_args,
+                     m_req_rollback);
+        if (!m_rollback_savestates->Load(load_idx))
         {
-          u32 load_idx = cur_args - m_req_rollback;
-          INFO_LOG_FMT(EXPANSIONINTERFACE, "Loading frame {} ({} - {})", load_idx, cur_args,
-                       m_req_rollback);
-          m_rollback_savestates->Load(load_idx);
-          m_req_rollback = 0;
+          ERROR_LOG_FMT(EXPANSIONINTERFACE,
+                        "ROLLBACK LOAD FAILED: could not load frame {} (game frame {}, rollback {}, forward_frame {}, confirm_frame {})",
+                        load_idx, cur_args, m_req_rollback, m_forward_frame, m_confirm_frame);
+
+          OSD::AddMessage(
+              fmt::format("Starpole: rollback load failed for frame {}",
+                          load_idx),
+              OSD::Duration::VERY_LONG, OSD::Color::RED);
         }
-        else
-          m_rollback_savestates->Save(cur_args);
+        m_req_rollback = 0;
       }
+      else
+        m_rollback_savestates->Save(cur_args);
     }
 
     response = 1;
@@ -373,7 +392,11 @@ u32 CEXIStarpole::ImmRead(u32 size)
   break;
 
   case StarpoleCmd::NETGETCONFIRM:
-    response = m_confirm_frame - m_instance_read_start;
+    //// playback
+    //if (replay_state == StarpoleReplayState::PLAYBACK)
+    //  response = m_confirm_frame;
+    //else
+      response = m_confirm_frame - m_instance_read_start;
     break;
 
   case StarpoleCmd::NETGAMESTATE:
@@ -432,6 +455,7 @@ void CEXIStarpole::DMAWrite(u32 address, u32 size)
     break;
   case StarpoleCmd::NETSTART:
     SaveState_Init((Starpole::DolDataSection *)read_ptr, cur_args);
+    Netsync_Init(true, Config::Get(Config::MAIN_STARPOLE_NET_DELAY));
     break;
   case StarpoleCmd::NETGAMESAVESEND:
     Netsync_ReceiveGameSave(read_ptr, size);

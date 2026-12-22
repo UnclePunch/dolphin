@@ -7,6 +7,7 @@
 #include "Core/HW/EXI/EXI_Device.h"
 #include "Core/HW/EXI/EXI_Channel.h"
 
+#include <climits>
 #include <string>
 
 #include "Common/CommonTypes.h"
@@ -16,6 +17,8 @@
 #include "Core/NetPlayProto.h"        // needed to get netplay player index
 #include "Core/NetPlayClient.h"       // needed to send data over netplay
 #include "VideoCommon/VideoConfig.h"  // aspect ratio
+
+#include "VideoCommon/OnScreenDisplay.h"  // rollback warnings
 
 namespace ExpansionInterface
 {
@@ -71,12 +74,27 @@ void CEXIStarpole::Netsync_ReceiveGameState(u8* read_ptr, u32 size)
 {
   StarpoleDataGameState* state = (StarpoleDataGameState*)read_ptr;
 
+  // spectators dont track this, should they?
+  if (m_is_spectator)
+    return;
+
   // index hash
-  int frame_idx = state->frame.ToHost() + m_instance_read_start;
-  m_gamestate_hash_buffer[frame_idx % PAD_BUFFER_SIZE] = state->hash.ToHost();
+  u32 frame_idx = state->frame.ToHost() + m_instance_read_start;
+  GameStateHash& frame_hash = m_gamestate_hashes[frame_idx % PAD_BUFFER_SIZE];
+  frame_hash.hash = state->hash.ToHost();
+  frame_hash.frame = frame_idx;
+
+  // hashes belonging to frames after m_confirm_frame are not finalized
+  frame_hash.is_final = m_confirm_frame != -1 && frame_idx <= m_confirm_frame;
+
+  // update m_gamestate_final_frame
+  if (frame_hash.is_final && (m_gamestate_final_frame == -1 || frame_idx > m_gamestate_final_frame))
+    m_gamestate_final_frame = frame_idx;
+
+  if (m_is_desynced)
+    return;
 
   // compare hashes with players
-  INFO_LOG_FMT(EXPANSIONINTERFACE, "Checking for desyncs...");
   for (int ply = 0; ply < 4; ply++)
   {
     if (m_player_pad_map[ply] == 0 || m_player_pad_map[ply] == m_local_pid)
@@ -86,24 +104,76 @@ void CEXIStarpole::Netsync_ReceiveGameState(u8* read_ptr, u32 size)
     u32 their_hash = m_player_gamestate_hash[ply];
     u32 their_frame = m_player_gamestate_frame[ply];
 
-    // ensure i have a hash for this frame
-    if (their_frame >= m_forward_frame)
+    // skip checking if they dont have a finalized hash yet or if we already checked it
+    if (their_frame == -1 || their_frame == m_player_hash_checked_frame[ply])
       continue;
 
-    u32 my_hash = m_gamestate_hash_buffer[their_frame % PAD_BUFFER_SIZE];
+    // ensure we have a finalized hash for their frame
+    const GameStateHash& mine = m_gamestate_hashes[their_frame % PAD_BUFFER_SIZE];
+    if (mine.frame != their_frame || !mine.is_final)
+      continue;
 
-    INFO_LOG_FMT(EXPANSIONINTERFACE, "  frame {}: local {} vs p{} {}", their_frame, my_hash, ply,
-                 their_hash);
+    m_player_hash_checked_frame[ply] = their_frame;
 
-    if (my_hash != their_hash)
+    if (mine.hash != their_hash)
     {
-      ERROR_LOG_FMT(EXPANSIONINTERFACE, "Desync detected from player {} in port {} on frame {}",
-                    ply, m_player_pad_map[ply], their_frame);
+      OSD::AddMessage(fmt::format("Desync detected from player {} in port {} on frame {}", m_player_pad_map[ply],
+                                  ply, their_frame - m_instance_read_start),
+                      10000, OSD::Color::RED);
+
+      m_is_desynced = true;
     }
   }
+}
 
-  INFO_LOG_FMT(EXPANSIONINTERFACE, "");
-  INFO_LOG_FMT(EXPANSIONINTERFACE, "");
+void CEXIStarpole::Netsync_ResetGameStateHashes()
+{
+  for (GameStateHash& hash : m_gamestate_hashes)
+    hash = {0};
+  m_gamestate_final_frame = -1;
+
+  for (int i = 0; i < 4; i++)
+  {
+    m_player_gamestate_frame[i] = -1;
+    m_player_hash_checked_frame[i] = -1;
+  }
+}
+
+void CEXIStarpole::Netsync_FinalizeGameStateHashes()
+{
+  // finalize the hash of predicted frames that came true
+  if (m_confirm_frame == -1)
+    return;
+
+  // get the first frame we are about to simulate
+  u32 first_sim_frame = m_forward_frame - m_rollback_num;
+  if (first_sim_frame == 0)
+    return;
+
+  // frames about to be resimulated no longer have a valid hash
+  // since we only get the hash of the last resimmed frame
+  for (u32 i = first_sim_frame; i < m_forward_frame; i++)
+    m_gamestate_hashes[i % PAD_BUFFER_SIZE] = {};
+
+  // determine a range of finalized frames
+  u32 window = MAX_ROLLBACK_NUM + 1;
+  u32 last_frame = std::min(m_confirm_frame, first_sim_frame - 1);
+  u32 first_frame = (last_frame >= window) ? last_frame - window : 0;
+
+  for (u32 frame_idx = first_frame; frame_idx <= last_frame; frame_idx++)
+  {
+    GameStateHash& this_hash = m_gamestate_hashes[frame_idx % PAD_BUFFER_SIZE];
+
+    // skip hashes that dont yet exist
+    if (this_hash.frame != frame_idx)
+      continue;
+
+    this_hash.is_final = true;
+
+    // save the newest final frame
+    if (m_gamestate_final_frame == -1 || frame_idx > m_gamestate_final_frame)
+      m_gamestate_final_frame = frame_idx;
+  }
 }
 
 void CEXIStarpole::Netsync_ReceiveGameSave(u8* read_ptr, u32 size)
@@ -256,6 +326,9 @@ void CEXIStarpole::Netsync_UpdateTimeSync()
 
 void CEXIStarpole::Netsync_Init(bool is_rollback_active, u32 input_delay)
 {
+  if (m_is_spectator)
+    return;
+
   INFO_LOG_FMT(EXPANSIONINTERFACE, "setting rollback to {}", is_rollback_active);
 
   m_is_rollback_active = is_rollback_active;
@@ -275,6 +348,9 @@ void CEXIStarpole::Netsync_Init(bool is_rollback_active, u32 input_delay)
   }
 
   NetPlay_ClearTimeOffsets();
+
+  // clear hash data between instances to prevent accessing stale data
+  Netsync_ResetGameStateHashes();
 
   // for (int i = 0; i < 4; i++)
   //   m_player_confirm_num[i] = m_player_drain_num[i];
@@ -398,7 +474,9 @@ u32 CEXIStarpole::Netsync_ValidatePrediction(int ply)
           (u8)m_rollback_buffer[pad_idx][ply].status_predict.isConnected,
           m_rollback_buffer[pad_idx][ply].hash_predict);
 
-      if (m_rollback_buffer[pad_idx][ply].hash_real != m_rollback_buffer[pad_idx][ply].hash_predict)
+      // compare input
+      if (!NetPlay_PadStatusEqual(m_rollback_buffer[pad_idx][ply].status,
+                                  m_rollback_buffer[pad_idx][ply].status_predict))
       {
         // prediction was incorrect, should rollback to here
         INFO_LOG_FMT(EXPANSIONINTERFACE, " frame {} was invalid!", i);
@@ -600,10 +678,6 @@ void CEXIStarpole::Netsync_PredictInputs(int ply)
   if (m_player_pad_map[ply] == 0 || m_player_pad_map[ply] == m_local_pid)
     return;
 
-  // we need at least one confirmed input before predicting
-  if (m_player_confirm_num[ply] < 1)
-    return;
-
   // skip if we're not missing any inputs from this player
   if (m_player_confirm_num[ply] > m_forward_frame)
   {
@@ -615,41 +689,56 @@ void CEXIStarpole::Netsync_PredictInputs(int ply)
   INFO_LOG_FMT(EXPANSIONINTERFACE, "updating predictions for port {} from frames {} to {}", ply,
                m_player_confirm_num[ply], m_forward_frame);
 
+  // find the input to predict with
+  GCPadStatus predict_status{};       // default to zeroed input
+  predict_status.isConnected = false;
+  u32 predict_source = -1;
+
+  if (m_player_confirm_num[ply] > m_instance_read_start)
+  {
+    u32 last_frame = m_player_confirm_num[ply] - 1;
+    int last_idx = last_frame % PAD_BUFFER_SIZE;
+
+    predict_source = last_frame;
+    predict_status = m_rollback_buffer[last_idx][ply].status;
+  }
+
   for (u32 this_predict_frame = m_player_confirm_num[ply]; this_predict_frame <= m_forward_frame;
        this_predict_frame++)
   {
-    int current_idx = (this_predict_frame + PAD_BUFFER_SIZE) % PAD_BUFFER_SIZE;
-    int last_confirmed_idx = ((m_player_confirm_num[ply] - 1) + PAD_BUFFER_SIZE) % PAD_BUFFER_SIZE;
-    // int previous_idx = (this_predict_frame - 1 + PAD_BUFFER_SIZE) % PAD_BUFFER_SIZE;
+    int current_idx = this_predict_frame % PAD_BUFFER_SIZE;
 
     // use previous inputs for inputs not received
     m_rollback_buffer[current_idx][ply].frame = this_predict_frame;
     m_rollback_buffer[current_idx][ply].state = StarpoleNetPadState::PREDICTED;
-    m_rollback_buffer[current_idx][ply].status = m_rollback_buffer[last_confirmed_idx][ply].status;
-    m_rollback_buffer[current_idx][ply].hash_predict =
-        m_rollback_buffer[last_confirmed_idx][ply].hash_real;
+    m_rollback_buffer[current_idx][ply].status = predict_status;
 
-    INFO_LOG_FMT(EXPANSIONINTERFACE, " predicted frame {} using frame {}'s input!",
-                 this_predict_frame, m_player_confirm_num[ply] - 1);
+    if (predict_source != -1)
+    {
+      INFO_LOG_FMT(EXPANSIONINTERFACE, " predicted frame {} using frame {}'s input!",
+                   this_predict_frame, predict_source);
+    }
+    else
+    {
+      INFO_LOG_FMT(EXPANSIONINTERFACE, " predicted frame {} using a neutral input!",
+                   this_predict_frame);
+    }
   }
 }
 
-u32 ExpansionInterface::CEXIStarpole::NetPlay_HashPadStatus(GCPadStatus* status)
+bool ExpansionInterface::CEXIStarpole::NetPlay_PadStatusEqual(const GCPadStatus& a,
+                                                              const GCPadStatus& b)
 {
-  u32 h = 0;
-  auto mix = [](u32 h, u32 v) {
-    h ^= v;
-    h ^= h >> 16;
-    h *= 0x45d9f3b;
-    h ^= h >> 16;
-    return h;
-  };
-
-  h = mix(h, status->button);
-  h = mix(h, (u32)status->stickX << 8 | (u8)status->stickY);
-  h = mix(h, (u32)status->substickX << 8 | (u8)status->substickY);
-  h = mix(h, (u32)status->triggerLeft << 8 | status->triggerRight);
-  return h;
+  return  a.button == b.button &&
+          a.stickX == b.stickX &&
+          a.stickY == b.stickY &&
+          a.substickX == b.substickX &&
+          a.substickY == b.substickY &&
+          a.triggerLeft == b.triggerLeft &&
+          a.triggerRight == b.triggerRight &&
+          a.analogA == b.analogA &&
+          a.analogB == b.analogB &&
+          a.isConnected == b.isConnected;
 }
 
 u8 ExpansionInterface::CEXIStarpole::NetPlay_ClampStick(u8 val)

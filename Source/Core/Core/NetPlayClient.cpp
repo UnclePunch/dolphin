@@ -2143,7 +2143,17 @@ void NetPlayClient::ClearBuffers()
 
     while (m_wiimote_buffer[i].Size())
       m_wiimote_buffer[i].Pop();
+
+    while (m_ack_log[i].Size())
+      m_ack_log[i].Pop();
+
+    while (m_ack_log[i].Size())
+      m_ack_log[i].Pop();
+
+    m_last_ack[i] = {0};
+    m_ping_times[i] = 0;
   }
+
 }
 
 // called from ---NETPLAY--- thread
@@ -3341,10 +3351,13 @@ bool ExpansionInterface::CEXIStarpole::NetPlay_SendGameInput(GCPadStatus* status
     return false;  
 
   // grab last confirmed hash
-  u32 hash = m_gamestate_hash_buffer[m_confirm_frame % PAD_BUFFER_SIZE];
+  u32 hash_frame = m_gamestate_final_frame;
+  u32 hash = 0;
+  if (hash_frame != -1)
+    hash = m_gamestate_hashes[hash_frame % PAD_BUFFER_SIZE].hash;
 
   m_inputs_sent +=
-      NetPlay::netplay_client->SendGameInput(status, m_inputs_sent, m_is_rollback_active, m_instance_idx, m_confirm_frame, hash);
+      NetPlay::netplay_client->SendGameInput(status, m_inputs_sent, m_is_rollback_active, m_instance_idx, hash_frame, hash);
   return true;
 
 }
@@ -3493,12 +3506,6 @@ void ExpansionInterface::CEXIStarpole::NetPlay_DrainPadQueue()
     NetPlay::GameInput input;
     while (NetPlay::netplay_client->GetPlayerGameInput(i, &input))
     {
-      // read game state hash
-      m_player_gamestate_frame[i] = input.game_state.frame;
-      m_player_gamestate_hash[i] = input.game_state.hash;
-      //INFO_LOG_FMT(EXPANSIONINTERFACE, "  got game state hash for port {} frame {}: {:08X}.", i,
-      //             input.game_state.frame, input.game_state.hash);
-
       // discard inputs from a previous instance
       if (input.instance_idx < m_instance_idx)
       {
@@ -3507,6 +3514,15 @@ void ExpansionInterface::CEXIStarpole::NetPlay_DrainPadQueue()
                      input.frame, input.instance_idx);
         continue;
       }
+
+      // read game state hash
+      if (input.game_state.frame != -1)
+      {
+        m_player_gamestate_frame[i] = input.game_state.frame;
+        m_player_gamestate_hash[i] = input.game_state.hash;
+      }
+      //INFO_LOG_FMT(EXPANSIONINTERFACE, "  got game state hash for port {} frame {}: {:08X}.", i,
+      //             input.game_state.frame, input.game_state.hash);
 
       // get this frame's input data for this player
       NetPad(*pad_buffer)[4] = (input.is_rollback) ? m_rollback_buffer : m_delay_buffer;
@@ -3540,9 +3556,6 @@ void ExpansionInterface::CEXIStarpole::NetPlay_DrainPadQueue()
       };
 
       this_pad->frame = input.frame;
-
-      // generate input hash
-      this_pad->hash_real = NetPlay_HashPadStatus(&this_pad->status);
 
       INFO_LOG_FMT(EXPANSIONINTERFACE,
           "  drained {} input: frame {} port {} ({}:{}) 0x{:04X} has state {} with hash 0x{:08x}",

@@ -235,7 +235,7 @@ std::vector<std::pair<u32, u32>> Savestate::GetChunkSizes(std::vector<DolDataSec
     {
       u8* ptr = m_system.GetMemory().GetPointerForRange(ex_start, ex.size);
       if (ptr)
-        chunks.push_back({current, ex.size});
+        chunks.push_back({ex_start, ex.size});
     }
     else
     {
@@ -382,8 +382,9 @@ bool Savestate::Load(u32 frame_idx, u32 *file_frame, u32 *game_frame)
   // ensure its for the frame we want
   if (savestate->frame_idx != frame_idx)
   {
-    ERROR_LOG_FMT(EXPANSIONINTERFACE, "Error loading savestate for frame {}. Does not exist.",
-                  frame_idx);
+    ERROR_LOG_FMT(EXPANSIONINTERFACE,
+                  "Error loading savestate for frame {}. Does not exist (slot {} holds frame {}).",
+                  frame_idx, frame_idx % m_state_num, (u32)savestate->frame_idx);
     return false;
   }
 
@@ -476,12 +477,12 @@ void CEXIStarpole::SaveState_Init(Starpole::DolDataSection* read_ptr, u32 sectio
     sections[i].is_audio = Common::swap16(read_ptr[i].is_audio);
   }
 
-  m_rollback_savestates = std::make_unique<Starpole::Savestate>(sections, section_num, MAX_SAVESTATES, Starpole::SaveKind::Full, m_system);
-  m_playback_savestates = std::make_unique<Starpole::Savestate>(sections, section_num, PLAYBACK_SAVESTATE_NUM, Starpole::SaveKind::Full, m_system);
+  m_rollback_savestates = std::make_unique<Starpole::Savestate>(sections, section_num, MAX_SAVESTATES, Starpole::SaveKind::Partial, m_system);
+
+  if (replay_state == StarpoleReplayState::PLAYBACK)
+    m_playback_savestates = std::make_unique<Starpole::Savestate>(sections, section_num, PLAYBACK_SAVESTATE_NUM, Starpole::SaveKind::Full, m_system);
 
   //m_savestate_alloc = SaveState_Alloc(sections, section_num, (7 * 60 * 60) / 5, StarpoleSavestate::Full);
-
-  Netsync_Init(true, Config::Get(Config::MAIN_STARPOLE_NET_DELAY));
 }
 
 void CEXIStarpole::SaveState_End()

@@ -45,6 +45,18 @@ void CEXIStarpole::Replay_Create(u32 modsave_size)
   // write header to replay
   WriteFile((u8*)&m_replay_header, sizeof(m_replay_header));
 }
+
+void CEXIStarpole::Replay_InitPlayback()
+{
+  m_playback_desired_frame.reset();
+  Config::SetCurrent(Config::MAIN_EMULATION_SPEED, 1.0f);
+
+  m_file_frame_idx = 0;
+  m_game_frame_idx = 0;
+  is_playback_starting = false;  // lower flag used to detect back to back replay playback
+  replay_state = StarpoleReplayState::PLAYBACK;
+}
+
 void CEXIStarpole::ModSave_Receive(u8* read_ptr, u32 size)
 {
   m_mod_save_alloc = std::make_unique<u8[]>(size);
@@ -212,10 +224,8 @@ void CEXIStarpole::Match_Send(u8* write_ptr)
 
   INFO_LOG_FMT(EXPANSIONINTERFACE, "Frame Size 0x{:X}", m_match_data.frame_size.ToHost());
 
-  m_file_frame_idx = 0;
-  m_game_frame_idx = 0;
-  is_playback_starting = false;  // lower flag used to detect back to back replay playback
-  replay_state = StarpoleReplayState::PLAYBACK;
+  // init variables for the replay playback
+  Replay_InitPlayback();
 
   // UI initialization
   ReplayHost_ConsumeSeek();                         // remove any queued seeks
@@ -385,16 +395,19 @@ bool CEXIStarpole::Frame_Get(StarpoleDataFrame* frame, u32 index)
 bool CEXIStarpole::Playback_CheckSimForward()
 {
   u32 game_frame = m_game_frame_idx + 1;
+  u32 confirm_frame = (m_confirm_frame - m_instance_read_start);
+  bool is_sim_forward = false;
+
+  INFO_LOG_FMT(EXPANSIONINTERFACE, "Replay: m_confirm_frame {}  m_instance_read_start {}",
+               m_confirm_frame, m_instance_read_start);
 
   if (Config::Get(Config::MAIN_STARPOLE_REPLAY_ROLLBACK))
   {
     StarpoleDataFrame frame;
     u32 replay_frame;
 
-    bool is_sim_forward = false;
-
-    INFO_LOG_FMT(EXPANSIONINTERFACE, "Replay: checking sim forward for game_frame {}...",
-                 game_frame);
+    //INFO_LOG_FMT(EXPANSIONINTERFACE, "Replay: checking sim forward for game_frame {}...",
+    //             game_frame);
 
     // first frame
     if (m_file_frame_idx == 0)
@@ -438,18 +451,24 @@ bool CEXIStarpole::Playback_CheckSimForward()
       }
     }
 
-    if ((game_frame - m_confirm_frame) > MAX_ROLLBACK_NUM)
-      m_confirm_frame = game_frame - MAX_ROLLBACK_NUM;
+    // in playback, we assume worst case confirm frame all the time since
+    // we dont confidently know when an input is final
+    if ((game_frame - confirm_frame) > MAX_ROLLBACK_NUM)
+      confirm_frame = game_frame - MAX_ROLLBACK_NUM;
 
     INFO_LOG_FMT(EXPANSIONINTERFACE, " is_sim_forward: {}", is_sim_forward);
 
-    return is_sim_forward;
   }
   else
   {
-    m_confirm_frame = game_frame;
-    return true;
+    confirm_frame = game_frame;
+    is_sim_forward = true;
   }
+
+  // update confirm frame
+  m_confirm_frame = confirm_frame + m_instance_read_start;
+
+  return is_sim_forward;
 }
 u32 CEXIStarpole::Playback_GetRollbackNum()
 {
@@ -477,9 +496,6 @@ u32 CEXIStarpole::Playback_GetRollbackNum()
           EXPANSIONINTERFACE,
           "Replay: performing {} rollbacks on game_frame {}, file_frame {}, replay_frame {}",
           rollback_num, game_frame, m_file_frame_idx, replay_frame);
-
-      // new confirm frame
-      m_confirm_frame = replay_frame;
 
       return rollback_num;
     }
