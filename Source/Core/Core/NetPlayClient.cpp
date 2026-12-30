@@ -956,6 +956,8 @@ void NetPlayClient::OnStartGame(sf::Packet& packet)
       packet >> m_net_settings.sram[i];
 
     m_net_settings.is_hosting = m_local_player->IsHost();
+
+    m_is_game_save_synced = false;
   }
 
   m_dialog->OnMsgStartGame();
@@ -2476,8 +2478,6 @@ void NetPlayClient::AddGameInputToPacket(int in_game_pad, const GameInput& input
 
 bool NetPlayClient::SendGameSave(u8* mod_save, size_t size)
 {
-  m_is_game_save_synced = false;
-
   if (!m_local_player->IsHost())
     return false;
 

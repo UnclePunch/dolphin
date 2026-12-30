@@ -1394,7 +1394,7 @@ unsigned int NetPlayServer::OnData(sf::Packet& packet, Client& player)
       spac << size;
       spac.append(game_save.data(), size);
 
-      SendAsyncToClients(std::move(packet));
+      SendAsyncToClients(std::move(spac));
 
     }
     break;
