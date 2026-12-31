@@ -63,7 +63,7 @@ void CEXIStarpole::DolphinData_Create(StarpoleDataNetplay* netplay)
     {
       NetPlay::PadDetails pad = NetPlay::GetPadDetails(i);
       if (!pad.player_name.empty())
-        strncpy(netplay->usernames[i], pad.player_name.c_str(), sizeof(pad.player_name));
+        strncpy(netplay->usernames[i], pad.player_name.c_str(), sizeof(pad.player_name) - 1);
     }
   }
 
@@ -218,12 +218,13 @@ void CEXIStarpole::Netsync_ReceiveInputs(u8* read_ptr, u32 size)
   // send to netplay clients
   NetPlay_SendGameInput(inputs->status);
 }
-void CEXIStarpole::Netsync_SendGameSave(u8 *write_ptr)
+void CEXIStarpole::Netsync_SendGameSave(u8 *write_ptr, size_t max_size)
 {
   auto game_save = NetPlay_GetGameSave();
+  size_t write_size = game_save->size() > max_size ? max_size : game_save->size();
 
   INFO_LOG_FMT(EXPANSIONINTERFACE, "Sending Net Mod Save To Game");
-  memcpy(write_ptr, game_save->data(), game_save->size());
+  memcpy(write_ptr, game_save->data(), write_size);
 
   return;
 }

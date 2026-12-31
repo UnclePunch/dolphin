@@ -192,21 +192,7 @@ u32 CEXIStarpole::ImmRead(u32 size)
     break;
 
   case StarpoleCmd::CHECKPLAYBACK:
-    if (is_playback_queued)
-    {
-      // open file
-      OpenFile(replay_file_path);
-
-      // read in header
-      ReadFileOffset((uint8_t*)&m_replay_header, 0, sizeof(StarpoleReplayHeader));
-
-      response = 1;
-
-      is_playback_queued = 0;
-      is_playback_starting = true;
-    }
-    else
-      response = 0;
+    response = Replay_CheckPlayback();
       
     break;
 
@@ -508,7 +494,7 @@ void CEXIStarpole::DMARead(u32 address, u32 size)
     DolphinData_Send(write_ptr);
     break;
   case StarpoleCmd::NETGAMESAVERECV:
-    Netsync_SendGameSave(write_ptr);
+    Netsync_SendGameSave(write_ptr, size);
     break;
   case StarpoleCmd::NETPADRECV:
     Netsync_SendInputs(write_ptr);

@@ -506,7 +506,7 @@ private:
   u32 m_inputs_sent;                              // incremented every time SendGameInput is called. used to prevent sending duplicate inputs for a frame index. also sent over as the input's framestamp (just for debugging)
   u16 m_instance_idx;                             // number of times we switched between delay and rollback. inputs are stamped with this to know whether or not we should discard old inputs after an instance changes
   u32 m_instance_read_start;
-  bool m_is_desynced;                             
+  bool m_is_desynced;
 
   static constexpr u32 PLAYBACK_SAVESTATE_NUM = (7 * 60) / 5;     // take a savestate every 5 seconds
   std::unique_ptr<Starpole::Savestate> m_playback_savestates;
@@ -530,7 +530,7 @@ private:
   void Netsync_ReceiveGameSave(u8* read_ptr, u32 size);
   void Netsync_ReceiveInputs(u8* read_ptr, u32 size);
   void Netsync_ReceiveGameState(u8* read_ptr, u32 size);
-  void Netsync_SendGameSave(u8* write_ptr);
+  void Netsync_SendGameSave(u8* write_ptr, size_t max_size);
   void Netsync_SendInputs(u8* write_ptr);
   void Netsync_UpdateTimeSync();
   void Netsync_Init(bool is_rollback_active, u32 input_delay);
@@ -558,6 +558,7 @@ private:
 
   // Recording
   void Replay_Create(u32 modsave_size);
+  int Replay_CheckPlayback();
   void Replay_InitPlayback();
   void ModSave_Receive(u8* read_ptr, u32 size);
   void Match_Receive(u8* read_ptr, u32 size);

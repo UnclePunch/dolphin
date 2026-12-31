@@ -259,8 +259,8 @@ protected:
 
   bool m_is_recording = false;
 
-  bool m_is_game_save_synced = false;
-  std::vector<u8> m_game_save;
+  std::atomic <bool> m_is_game_save_synced = false;
+  std::vector <u8> m_game_save;
 
 private:
   enum class ConnectionState

@@ -46,6 +46,25 @@ void CEXIStarpole::Replay_Create(u32 modsave_size)
   WriteFile((u8*)&m_replay_header, sizeof(m_replay_header));
 }
 
+int CEXIStarpole::Replay_CheckPlayback()
+{
+  if (is_playback_queued)
+  {
+    // open file
+    OpenFile(replay_file_path);
+
+    // read in header
+    ReadFileOffset((uint8_t*)&m_replay_header, 0, sizeof(StarpoleReplayHeader));
+
+    is_playback_queued = 0;
+    is_playback_starting = true;
+
+    return 1;
+  }
+  else
+    return 0;
+}
+
 void CEXIStarpole::Replay_InitPlayback()
 {
   m_playback_desired_frame.reset();
@@ -66,6 +85,9 @@ void CEXIStarpole::ModSave_Receive(u8* read_ptr, u32 size)
 }
 void CEXIStarpole::Match_Receive(u8* read_ptr, u32 size)
 {
+  if (!read_ptr || size > sizeof(m_match_data))
+    return;
+
   // read match data
   memcpy((void*)&m_match_data, read_ptr, size);
 
@@ -96,6 +118,9 @@ void CEXIStarpole::Match_Receive(u8* read_ptr, u32 size)
 void CEXIStarpole::Frame_Receive(u8* read_ptr, u32 size)
 {
   if (replay_state != StarpoleReplayState::RECORD)
+    return;
+
+  if (size > sizeof(StarpoleDataFrame))
     return;
 
   StarpoleDataFrame frame;
@@ -199,6 +224,14 @@ std::string CEXIStarpole::Replay_GetStageName(GroundKind kind, int stadium_round
 // Playback
 int CEXIStarpole::Match_Prepare()
 {
+  // read match data
+  ReadFileOffset((uint8_t*)&m_match_data, m_replay_header.offset.match, sizeof(m_match_data));
+
+  // lets not blindly trust the frame size in the file since the frame can exist on the stack
+  u16 frame_size = m_match_data.frame_size.ToHost();
+  if (frame_size > sizeof(StarpoleDataFrame) || frame_size == 0)
+    return 0;
+
   return 1;
 }
 void CEXIStarpole::ModSave_Send(u8* write_ptr)
@@ -212,7 +245,7 @@ void CEXIStarpole::ModSave_Send(u8* write_ptr)
   ReadFileOffset((uint8_t*)mod_save_buffer.data(), m_replay_header.offset.mod_save, mod_save_size);
 
   // write to game memory
-  memcpy(write_ptr, (void*)mod_save_buffer.data(), mod_save_size);
+  memcpy(write_ptr, (void*)mod_save_buffer.data(), mod_save_buffer.size());
 }
 void CEXIStarpole::Match_Send(u8* write_ptr)
 {
@@ -298,6 +331,9 @@ bool CEXIStarpole::Frame_Read(StarpoleDataFrame* frame, u32 file_frame_index)
 {
   u32 frame_size = m_match_data.frame_size.ToHost();
   u32 file_size = ReadFileSize();
+
+  if (frame_size > sizeof(StarpoleDataFrame))
+    return false;
 
   int offset = m_replay_header.offset.frame + (file_frame_index * frame_size);
   if (offset + frame_size > file_size)
@@ -755,7 +791,10 @@ void StreamReader::ReadChunkOffset(uint8_t* buffer, std::streampos offset, size_
   size_t file_size = file_buffer.size();
 
   if ((static_cast<size_t>(offset) + size) > file_size)
+  {
     ERROR_LOG_FMT(EXPANSIONINTERFACE, "Failed to read bytes");
+    return;
+  }
 
   memcpy(buffer, &file_bytes[offset], size);
 

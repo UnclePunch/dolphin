@@ -1573,6 +1573,10 @@ void NetPlayClient::OnGameInput(sf::Packet& packet)
         input.status.stickY >> input.status.substickX >> input.status.substickY >>
         input.status.triggerLeft >> input.status.triggerRight >> input.status.isConnected;
 
+    // we shouldn't be receiving data for our own inputs
+    if (m_pad_map[map] == m_local_player->pid)
+      continue;
+
     // Trusting server for good map value (>=0 && <4)
     // add to pad buffer
     m_game_buffer.at(map).Push(input);
@@ -1631,7 +1635,7 @@ void NetPlayClient::OnGameAck(sf::Packet& packet)
     for (int ply = 0; ply < 4; ply++)
     {
       auto mapping = GetPadMapping();
-      if (mapping.at(ply) == pid)
+      if (mapping.at(ply) == pid && !m_ack_log[ply].Empty())
       {
         // get ping time for last ack
         m_ping_times[ply] = Common::Timer::NowUs() - m_ack_log[ply].Front().time;
@@ -1684,6 +1688,10 @@ void NetPlayClient::OnGameSave(sf::Packet& packet)
   {
   case GameSaveID::Data:
   {
+    // reject data packets after receiving one
+    if (m_is_game_save_synced)
+      break;
+
     sf::Packet spac;
 
     int size = 0;
